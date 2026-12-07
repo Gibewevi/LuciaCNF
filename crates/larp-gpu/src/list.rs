@@ -346,7 +346,11 @@ fn fresh_list() -> Option<crate::host::HostList> {
             list.open();
             Some(list)
         }
-        None => crate::host::host().and_then(|h| h.new_list().ok()),
+        None => crate::host::host().and_then(|h| {
+            let mut list = h.new_list().ok()?;
+            list.mark_title();
+            Some(list)
+        }),
     }
 }
 
@@ -355,7 +359,13 @@ fn fresh_list() -> Option<crate::host::HostList> {
 /// opens it on the thread that records ([`reset`]). One that has run, or a
 /// new one.
 fn spare_list() -> Option<crate::host::HostList> {
-    idle_list().or_else(|| crate::host::host().and_then(|h| h.new_closed_list().ok()))
+    idle_list().or_else(|| {
+        crate::host::host().and_then(|h| {
+            let mut list = h.new_closed_list().ok()?;
+            list.mark_title();
+            Some(list)
+        })
+    })
 }
 
 /// The host sides of lists whose submission has run (submissions are
@@ -942,10 +952,13 @@ fn boxed(kind: u32, pipeline: This, made: Made) -> Box<List> {
         pipeline_shadow: [0; 8],
         newer: [0; 256],
         uploads: Default::default(),
-        // (LuciaCNF: v1.2.4 has no `mark_title`, which came with #1230 on main.)
+        // (LuciaCNF: #3863's `made` on v1.2.4, with #1230's `mark_title`.)
         host: match made {
             Made::Title => crate::host::host().and_then(|h| match h.new_list() {
-                Ok(list) => Some(list),
+                Ok(mut list) => {
+                    list.mark_title();
+                    Some(list)
+                }
                 Err(e) => {
                     tracing::warn!(error = %e, "command lists: no host command list");
                     None
@@ -1138,6 +1151,7 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
             crate::copystat::add(crate::copystat::C::WaitsForBuffers, 1);
         }
         if !host.is_empty() {
+            list.noted_barrier();
             #[cfg(feature = "diagnostics")]
             crate::barriers::other_barrier(list);
             use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
