@@ -202,6 +202,9 @@ impl Direct {
 /// bytes read and the count of loads, most loads first (then by place, so a translation is
 /// the same every time). [`lower`] reads the first of them through root SRVs of their own.
 fn direct_candidates(x: &Parts, scalar: &HashMap<Site, Address>) -> Vec<((u8, u32), u32, u32)> {
+    if !crate::root_srvs() {
+        return Vec::new();
+    }
     let table = |load: &Site| {
         let a = *scalar.get(load)?;
         let rp = x.native.layout.get(a.param).filter(|p| p.root == RootType::Table)?;

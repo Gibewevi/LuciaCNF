@@ -93,10 +93,21 @@ pub fn sources() -> &'static [&'static str] {
 pub const SWITCHES: &[&str] = &[
     "LARP_LOOP_REPORT",
     "LARP_MESH_EDGE_FLAGS",
+    "LARP_ROOT_SRVS",
     "LARP_SHADER_LOOP_LIMIT",
     "LARP_SHADER_NATIVE16",
     "LARP_SHADER_OPT",
 ];
+
+/// LuciaCNF, `LARP_ROOT_SRVS=0` (on by default, keyed in the shader cache by [`SWITCHES`]):
+/// constant views a program reads at fixed offsets stay in its tables instead of becoming root
+/// SRVs of their own (larpcity/larp#3458). Read once.
+pub fn root_srvs() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !std::env::var("LARP_ROOT_SRVS").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    })
+}
 
 /// `LARP_SHADER_NATIVE16=1` (from VIctory; off by default, keyed in the shader cache by
 /// [`SWITCHES`]): the f32 to f16 narrowing of 16-bit float results (the console's `v_*_f16`,
