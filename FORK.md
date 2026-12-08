@@ -1,0 +1,58 @@
+# Ce fork
+
+Fork personnel de [larpcity/larp](https://github.com/larpcity/larp), branche `fsr-fg-v1.2.4`.
+
+## Contenu
+
+- Base : le tag officiel **`v1.2.4`** (`00af3db`), jugé plus stable que les versions suivantes sur cette machine.
+- En plus : le correctif de la frame generation FSR 3.1 écrit par c0ldpiston
+  (PR larpcity/larp 2306 et 2307, fermées en amont pour leur taille), cinq commits :
+  1. `vendor` : sources FidelityFX SDK v2.4.0 des passes d'interpolation ;
+  2. **bords de l'écran** : fondu vers l'image réelle près des bords (bande floue quand la caméra bouge) ;
+  3. **voiture et ombre** : la voiture du joueur est repérée à chaque image et donnée à une passe de
+     désocclusion corrigée, ce qui supprime la traînée de la voiture sur la route et le double bord de l'ombre ;
+  4. et 5. libération des tables par fence, et tests unitaires.
+
+Le correctif ne concerne que la frame generation **FSR 3.1** (frame generator `fsr` sur une carte
+sans FSR 4, par exemple une RTX 30). Il a besoin de la DLL livrée
+`bin\fsr\amd_fidelityfx_framegeneration_dx12.dll` **4.0.2.4555**. Sinon, larp garde les passes d'AMD.
+`play.log` dit quelles passes ont été remplacées.
+
+## Comparer avec et sans le correctif
+
+Les trois corrections sont actives par défaut. Pour les couper une par une (variables
+d'environnement, avant de lancer `series-x.cmd`) :
+
+```powershell
+$env:LARP_FG_CAR_FIX = '0'     # traînée de la voiture
+$env:LARP_FG_CAR_SHADOW = '0'  # double bord de l'ombre
+$env:LARP_FG_EDGE_FIX = '0'    # bande sur les bords de l'écran
+```
+
+Pour comparer, garder la même sauvegarde, la même route et les mêmes réglages F10.
+
+Le correctif ne remplace pas un nombre d'images suffisant : la frame generation interpole entre
+deux images réelles, et en dessous de 30 images par seconde du jeu (60 conseillées) les
+traînées restent visibles. Voir le panneau F9 (le premier chiffre vient du jeu, celui entre
+parenthèses inclut les images générées).
+
+## Compiler
+
+Prérequis : Rust 1.98.1 (`rust-toolchain.toml`), Visual Studio 2022 Build Tools (C++),
+SDK Windows (`dxc.exe`).
+
+```powershell
+cargo build --release -p larp
+```
+
+Le résultat est `target\release\larp.exe` (ou `$env:CARGO_TARGET_DIR\release\larp.exe`), avec ses
+shaders de remplacement dans `target\shader-replace\` à la racine du dépôt. Copier les deux dans le
+dossier `bin\` d'un paquet FULL (en gardant une sauvegarde de l'original).
+
+## Suivre l'amont
+
+```powershell
+git fetch upstream --tags
+git switch -c fsr-fg-<nouveau-tag> fsr-fg-v1.2.4
+git rebase --onto <nouveau-tag> v1.2.4   # rejouer les commits du fork sur une version plus récente
+```
