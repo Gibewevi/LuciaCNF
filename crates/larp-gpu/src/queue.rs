@@ -323,6 +323,13 @@ enum QueueOp {
     Present {
         planes: Vec<CopiedPlane>,
     },
+    /// LuciaCNF (`LARP_ASYNC_TRANSLATE`): a submission of lists whose
+    /// translation may still run; the worker waits for it, then submits as
+    /// [`QueueOp::SubmitCut`] does.
+    Translated {
+        queue: ComHold,
+        later: Vec<crate::list::ThinLater>,
+    },
 }
 
 // SAFETY: `Detached` holds closed, single-owner `HostList` / `draw::State`
@@ -478,6 +485,19 @@ fn async_queue_worker() {
             QueueOp::Present { planes } => {
                 is_present = true;
                 present_copied(&planes);
+            }
+            QueueOp::Translated { queue, later } => {
+                let lists = crate::list::thin_resolve(&later);
+                let first_cut = lists
+                    .iter()
+                    .position(|&l| crate::list::cut_list(l))
+                    .unwrap_or(lists.len());
+                let head = (first_cut > 0).then(|| crate::list::detach(&lists[..first_cut]));
+                crate::dlssfg::submitted(&lists);
+                let tail = (first_cut < lists.len()).then(|| crate::list::detach_parts(&lists[first_cut..]));
+                submit_cut_detached(queue.as_this(), head, tail);
+                // The recordings (and their lists of ours) only now.
+                drop(later);
             }
         }
         if tracks_work {
@@ -1051,9 +1071,32 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         return;
     }
     let _timed = crate::framewaits::call(crate::framewaits::Call::Execute);
+    crate::perf_flags::raise_submitting_thread();
     if let Some(host) = crate::host::host() {
         // SAFETY: the title passes `count` lists.
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
+        // LuciaCNF: the translations' end waited for by the submissions'
+        // thread, in this submission's place (`LARP_ASYNC_TRANSLATE`). Not
+        // with frame generation, which keys a present's inputs by the lists
+        // submitted before it.
+        if !this.is_null()
+            && !cfg!(feature = "diagnostics")
+            && crate::list::thin_on()
+            && crate::perf_flags::opt_async_translate()
+            && use_async_submit()
+            && crate::dlssfg::asked_count() == 0
+        {
+            let later = crate::list::thin_submitted_later(lists);
+            enqueue_async_op(
+                QueueOp::Translated {
+                    queue: ComHold::retain(this),
+                    later,
+                },
+                false,
+                true,
+            );
+            return;
+        }
         // Lists whose calls are written down: the lists of ours made from them.
         let made;
         let lists = if crate::list::thin_on() {

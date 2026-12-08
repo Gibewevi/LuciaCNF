@@ -454,6 +454,7 @@ fn start() {
     for i in 0..n {
         let worker = move || {
             TRANSLATOR.set(true);
+            crate::perf_flags::raise_this_thread(2);
             SHARD.set(i.min(MOST_THREADS - 1));
             loop {
                 let recording = {
@@ -541,6 +542,58 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
         let back = recording.back();
         if !back.is_null() {
             out.push(back);
+        }
+    }
+    out
+}
+
+/// LuciaCNF (`LARP_ASYNC_TRANSLATE`): a list of a submission handed to the
+/// submissions' thread before its translation ends ([`submitted_later`]).
+pub(crate) enum Later {
+    /// Not written down: the title's list itself.
+    Ready(usize),
+    /// Written down: its recording, kept alive (its list of ours with it)
+    /// until the submission has taken that list's host side.
+    Translating(Arc<Recording>),
+}
+
+/// [`submitted`] without the wait: each title list is closed and marked
+/// submitted here, on the title's thread, and the translation's end is
+/// waited for by whoever calls [`resolve_later`].
+pub(crate) fn submitted_later(lists: &[This]) -> Vec<Later> {
+    let mut out = Vec::with_capacity(lists.len());
+    for &l in lists {
+        if !is_front(l) {
+            out.push(Later::Ready(l as usize));
+            continue;
+        }
+        let front = front(l);
+        front.close();
+        front.submitted = true;
+        if let Some(recording) = front.recording.clone() {
+            out.push(Later::Translating(recording));
+        }
+    }
+    out
+}
+
+/// The lists of ours for a submission made with [`submitted_later`], each
+/// translated to its end (waited for here, or translated here if no
+/// thread of ours has taken it).
+pub(crate) fn resolve_later(later: &[Later]) -> Vec<This> {
+    let mut out = Vec::with_capacity(later.len());
+    for l in later {
+        match l {
+            Later::Ready(list) => out.push(*list as This),
+            Later::Translating(recording) => {
+                if !recording.done() {
+                    recording.wait(true);
+                }
+                let back = recording.back();
+                if !back.is_null() {
+                    out.push(back);
+                }
+            }
         }
     }
     out

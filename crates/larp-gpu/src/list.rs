@@ -3028,6 +3028,21 @@ pub(crate) fn thin_submitted(lists: &[This]) -> Vec<This> {
     thin::submitted(lists)
 }
 
+/// LuciaCNF (`LARP_ASYNC_TRANSLATE`): a submitted list whose translation
+/// may still run.
+pub(crate) use thin::Later as ThinLater;
+
+/// [`thin_submitted`] without waiting for the translations: resolve the
+/// lists with [`thin_resolve`] on the submissions' thread.
+pub(crate) fn thin_submitted_later(lists: &[This]) -> Vec<ThinLater> {
+    thin::submitted_later(lists)
+}
+
+/// The lists of ours for [`thin_submitted_later`]'s lists, waited for.
+pub(crate) fn thin_resolve(later: &[ThinLater]) -> Vec<This> {
+    thin::resolve_later(later)
+}
+
 /// Before the title rewrites a global block's table (the caller lets one
 /// rewrite run at a time): while the returned guard lives, the persistent
 /// tables this thread writes are kept from draws being translated (none unless

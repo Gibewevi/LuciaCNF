@@ -83,6 +83,13 @@ Phase 2 (branche `perf-phase2`) :
 | `LARP_ROOT_SRVS` | 1 | vues de constantes lues à offset fixe passées en SRV racine | #3458 |
 | `LARP_THREAD_PRIORITY` | 0 | priorité haute pour les threads d'envoi (pas pour le décodage) | #2733 |
 
+Phase 3 (branche `perf-phase3`, propre au fork, ne touche pas au cache des shaders) :
+
+| Variable | Défaut | Ce que ça fait |
+|---|---|---|
+| `LARP_LIST_PRIORITY` | 0 | traducteurs de listes en priorité haute, thread de rendu du titre au-dessus de la normale |
+| `LARP_ASYNC_TRANSLATE` | 0 | `ExecuteCommandLists` rend la main sans attendre la fin des traductions ; le thread `larp-queue` attend à sa place (demande `LARP_ASYNC_SUBMIT=1` et `LARP_DEFER_LISTS=1`) |
+
 Toujours actif en phase 2 : le décodage BCPack en AVX2 (#1881). Les changements du traducteur
 vident le cache des shaders traduits : le premier lancement retraduit tout (plusieurs minutes).
 

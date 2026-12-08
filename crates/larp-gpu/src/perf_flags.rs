@@ -106,6 +106,51 @@ pub(crate) fn opt_dirty_spans() -> bool {
     env_opt_in(&ON, "LARP_DIRTY_SPANS", "upload only the changed spans of written buffer objects")
 }
 
+/// LuciaCNF: whether a submission of written-down lists returns to the title
+/// before their translation ends (`LARP_ASYNC_TRANSLATE=1`, with
+/// `LARP_ASYNC_SUBMIT=1` and `LARP_DEFER_LISTS=1`): the submissions' thread
+/// waits for it, in the submission's place in the queue's order. The
+/// title's render thread otherwise stands ~10 ms a frame in
+/// `ExecuteCommandLists` for the translation of the frame's last list.
+pub(crate) fn opt_async_translate() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_opt_in(&ON, "LARP_ASYNC_TRANSLATE", "submissions return before their lists' translation ends")
+}
+
+/// LuciaCNF: whether the threads on the frame's critical path are raised
+/// above the title's other threads (`LARP_LIST_PRIORITY=1`): the threads
+/// that translate written-down lists (a submission waits for them) to
+/// highest, and each title thread that submits lists to above normal. On a
+/// CPU with fewer threads than the console (8 against 16), the title's
+/// workers otherwise preempt the render thread and its translators.
+pub(crate) fn opt_list_priority() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_opt_in(&ON, "LARP_LIST_PRIORITY", "raise list translators and submitting title threads")
+}
+
+/// Sets the calling thread's priority relative to normal, with
+/// [`opt_list_priority`] on.
+pub(crate) fn raise_this_thread(delta: i32) {
+    if !opt_list_priority() {
+        return;
+    }
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY};
+    // SAFETY: plain current-thread scheduling hint.
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY(delta));
+    }
+}
+
+/// [`raise_this_thread`] once per thread, for a title thread that submits.
+pub(crate) fn raise_submitting_thread() {
+    thread_local! {
+        static RAISED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if !RAISED.replace(true) {
+        raise_this_thread(1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;
