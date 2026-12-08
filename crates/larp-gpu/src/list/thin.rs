@@ -426,7 +426,21 @@ thread_local! {
 }
 
 fn threads() -> usize {
-    let cpus = std::thread::available_parallelism().map_or(8, |n| n.get());
+    static N: OnceLock<usize> = OnceLock::new();
+    *N.get_or_init(|| {
+        let cpus = std::thread::available_parallelism().map_or(8, |n| n.get());
+        let asked = std::env::var("LARP_DEFER_THREADS").ok().and_then(|v| v.trim().parse::<usize>().ok());
+        threads_for(cpus, asked)
+    })
+}
+
+/// LuciaCNF: `LARP_DEFER_THREADS` sets how many threads translate (1 to 32),
+/// so that a CPU with few cores can leave some to the title's own threads
+/// (streaming, decompression) and the pair can be measured.
+fn threads_for(cpus: usize, asked: Option<usize>) -> usize {
+    if let Some(n) = asked.filter(|n| (1..=MOST_THREADS).contains(n)) {
+        return n;
+    }
     // All but two, at most 8 (the best of 4, 8, 16 and 32 at a heavy spot
     // on 36 logical CPUs, round 7; more contend inside translation). Up to 12
     // logical CPUs all but two: on 6 cores / 12 threads 10 beat 8 in every
@@ -1339,6 +1353,21 @@ mod table_lock_tests {
         assert!(!free(6) && !free(9));
         drop(rewrite);
         assert!(free(6) && free(9) && !rewriting());
+    }
+}
+
+#[cfg(test)]
+mod thread_count_tests {
+    use super::threads_for;
+
+    #[test]
+    fn asked_count_wins_within_bounds() {
+        assert_eq!(threads_for(8, None), 6);
+        assert_eq!(threads_for(12, None), 10);
+        assert_eq!(threads_for(36, None), 8);
+        assert_eq!(threads_for(8, Some(4)), 4);
+        assert_eq!(threads_for(8, Some(0)), 6);
+        assert_eq!(threads_for(8, Some(99)), 6);
     }
 }
 
