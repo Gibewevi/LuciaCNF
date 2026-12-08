@@ -1,4 +1,4 @@
-# Ce fork
+# LuciaCNF
 
 Fork personnel de [larpcity/larp](https://github.com/larpcity/larp), branche `fsr-fg-v1.2.4`.
 
