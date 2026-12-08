@@ -1085,6 +1085,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
             && crate::perf_flags::opt_async_translate()
             && use_async_submit()
             && crate::dlssfg::asked_count() == 0
+            && crate::list::thin_all_written_down(lists)
         {
             let later = crate::list::thin_submitted_later(lists);
             enqueue_async_op(

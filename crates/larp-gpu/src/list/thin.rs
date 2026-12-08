@@ -550,7 +550,8 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
 /// LuciaCNF (`LARP_ASYNC_TRANSLATE`): a list of a submission handed to the
 /// submissions' thread before its translation ends ([`submitted_later`]).
 pub(crate) enum Later {
-    /// Not written down: the title's list itself.
+    /// Not written down: the title's list itself. Only null reaches the
+    /// queue's thread this way (`crate::list::thin_all_written_down`).
     Ready(usize),
     /// Written down: its recording, kept alive (its list of ours with it)
     /// until the submission has taken that list's host side.

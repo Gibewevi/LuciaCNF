@@ -3032,6 +3032,15 @@ pub(crate) fn thin_submitted(lists: &[This]) -> Vec<This> {
 /// may still run.
 pub(crate) use thin::Later as ThinLater;
 
+/// Whether every list of a submission is a title list whose calls are
+/// written down (null entries aside): only such a submission may return
+/// before its translation ends ([`thin_submitted_later`]). Another list's
+/// host side lives in the title's list, which the title may reset as soon
+/// as the submission returns.
+pub(crate) fn thin_all_written_down(lists: &[This]) -> bool {
+    lists.iter().all(|&l| l.is_null() || thin::is_front(l))
+}
+
 /// [`thin_submitted`] without waiting for the translations: resolve the
 /// lists with [`thin_resolve`] on the submissions' thread.
 pub(crate) fn thin_submitted_later(lists: &[This]) -> Vec<ThinLater> {
