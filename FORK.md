@@ -22,7 +22,8 @@ sans FSR 4, par exemple une RTX 30). Il a besoin de la DLL livrée
 
 Custom Runner : `https://github.com/Gibewevi/LuciaCNF`, puis Update Source, Build, Launch Game.
 
-Le launcher compile tout le workspace et lance `target\release\victory.exe play <exe du jeu>`.
+Le launcher compile tout le workspace et lance `target\release\victory.exe run "<exe du jeu>" --execute`
+(les options en plus, comme `--console series-s`, sont transmises à larp).
 `victory.exe` (`apps/victory`) lance le `larp.exe` compilé à côté de lui comme le fait
 `bin\launch.ps1` du paquet (Xbox Series X), et prend le reste dans le paquet **CNF Community
 v1.2.4 FULL** installé par le launcher (`%LOCALAPPDATA%\CNF-Larp-Community`, ou `LUCIA_CNF_HOME`) :

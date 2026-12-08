@@ -1,7 +1,8 @@
 //! LuciaCNF's runner for Americas Launcher.
 //!
 //! The launcher builds a custom runner's repository with `cargo build --release --workspace`,
-//! then starts `target\release\victory.exe play <game exe>`. This program is that `victory.exe`:
+//! then starts `target\release\victory.exe run <game exe> --execute` (larp's own form; VIctory's
+//! `play <game exe>` is taken too). This program is that `victory.exe`:
 //! it starts the `larp.exe` built beside it the way the release package's `bin\launch.ps1` does
 //! (`series-x.cmd`), and takes everything that is not in this repository from an installed
 //! CNF Community package (`%LOCALAPPDATA%\CNF-Larp-Community`, or `LUCIA_CNF_HOME`):
@@ -37,7 +38,8 @@ fn main() -> ExitCode {
 
 fn run() -> Result<u8, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let title = parse_args(&args)?;
+    let request = parse_args(&args)?;
+    let title = &request.title;
     if !title.is_file() {
         return Err(format!("no game at {}", title.display()));
     }
@@ -73,11 +75,15 @@ fn run() -> Result<u8, String> {
     let log_err = log.try_clone().map_err(|e| format!("log: {e}"))?;
 
     let mut cmd = Command::new(&larp);
-    cmd.arg("run").arg(&title).arg("--execute");
-    if opt["stream_budget"] != "default" {
+    cmd.arg("run").arg(title).arg("--execute").args(&request.options);
+    let budget_given = request.options.iter().any(|a| a == "--stream-budget");
+    if opt["stream_budget"] != "default" && !budget_given {
         cmd.arg("--stream-budget").arg(&opt["stream_budget"]);
     }
-    cmd.arg("--").arg("-skipToIIS");
+    cmd.arg("--").args(&request.game);
+    if !request.game.iter().any(|a| a.eq_ignore_ascii_case("-skipToIIS")) {
+        cmd.arg("-skipToIIS");
+    }
 
     for (key, _) in std::env::vars_os() {
         let k = key.to_string_lossy();
@@ -98,7 +104,11 @@ fn run() -> Result<u8, String> {
         .stderr(Stdio::from(log_err));
 
     println!("[LuciaCNF] larp: {}", larp.display());
-    println!("[LuciaCNF] game: {}, as an Xbox Series X", title.display());
+    let series_s = request.options.windows(2).any(|w| w[0] == "--console" && w[1].eq_ignore_ascii_case("series-s"));
+    println!("[LuciaCNF] game: {}, as an Xbox Series {}", title.display(), if series_s { "S" } else { "X" });
+    if !request.options.is_empty() || !request.game.is_empty() {
+        println!("[LuciaCNF] from the launcher: {:?} -- {:?}", request.options, request.game);
+    }
     println!("[LuciaCNF] package: {}", home.display());
     println!("[LuciaCNF] options.ini: {} frames a second, stream budget {}", opt["frame_rate"], opt["stream_budget"]);
     for k in KEPT {
@@ -114,13 +124,38 @@ fn run() -> Result<u8, String> {
     Ok(u8::try_from(code).unwrap_or(1))
 }
 
-/// `play <game exe>`; a lone `<game exe>` is taken too.
-fn parse_args(args: &[String]) -> Result<PathBuf, String> {
-    match args {
-        [verb, exe, ..] if verb.eq_ignore_ascii_case("play") => Ok(PathBuf::from(exe)),
-        [exe] if !exe.eq_ignore_ascii_case("play") => Ok(PathBuf::from(exe)),
-        _ => Err("usage: victory.exe play <path to game_scarlett_master.exe>".to_owned()),
+/// What the launcher asks for: the game and the rest of its arguments.
+#[derive(Debug, PartialEq)]
+struct Request {
+    title: PathBuf,
+    /// larp's own options (as `--console series-s`), before `--`.
+    options: Vec<String>,
+    /// The game's arguments, after `--`.
+    game: Vec<String>,
+}
+
+/// `run <game exe> [--execute] [larp options] [-- game arguments]` (how Americas Launcher
+/// starts a custom runner), `play <game exe> ...` (VIctory's form), or a lone `<game exe>`.
+/// `--execute` is always given to larp, so it is dropped here.
+fn parse_args(args: &[String]) -> Result<Request, String> {
+    let usage = || "usage: victory.exe run <path to game_scarlett_master.exe> [--execute] [larp options] [-- game arguments]".to_owned();
+    let (exe, rest) = match args {
+        [verb, exe, rest @ ..] if verb.eq_ignore_ascii_case("run") || verb.eq_ignore_ascii_case("play") => (exe, rest),
+        [exe] if !exe.eq_ignore_ascii_case("run") && !exe.eq_ignore_ascii_case("play") => (exe, &[][..]),
+        _ => return Err(usage()),
+    };
+    if exe.starts_with('-') {
+        return Err(usage());
     }
+    let (options, game) = match rest.iter().position(|a| a == "--") {
+        Some(i) => (&rest[..i], &rest[i + 1..]),
+        None => (rest, &[][..]),
+    };
+    Ok(Request {
+        title: PathBuf::from(exe),
+        options: options.iter().filter(|a| *a != "--execute").cloned().collect(),
+        game: game.to_vec(),
+    })
 }
 
 /// The CNF Community package: `LUCIA_CNF_HOME`, else `%LOCALAPPDATA%\CNF-Larp-Community`.
@@ -197,13 +232,26 @@ mod tests {
         HashMap::from([("frame_rate", "60".to_owned()), ("stream_budget", "default".to_owned())])
     }
 
+    fn a(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_launchers_run_form() {
+        let r = parse_args(&a(&["run", "D:\\g\\game.exe", "--execute"])).unwrap();
+        assert_eq!(r, Request { title: PathBuf::from("D:\\g\\game.exe"), options: vec![], game: vec![] });
+        let r = parse_args(&a(&["run", "D:\\g\\game.exe", "--execute", "--console", "series-s", "--", "-x"])).unwrap();
+        assert_eq!(r.options, a(&["--console", "series-s"]));
+        assert_eq!(r.game, a(&["-x"]));
+    }
+
     #[test]
     fn play_verb_and_bare_path() {
-        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(parse_args(&a(&["play", "C:\\g\\x.exe"])).unwrap(), PathBuf::from("C:\\g\\x.exe"));
-        assert_eq!(parse_args(&a(&["C:\\g\\x.exe"])).unwrap(), PathBuf::from("C:\\g\\x.exe"));
+        assert_eq!(parse_args(&a(&["play", "C:\\g\\x.exe"])).unwrap().title, PathBuf::from("C:\\g\\x.exe"));
+        assert_eq!(parse_args(&a(&["C:\\g\\x.exe"])).unwrap().title, PathBuf::from("C:\\g\\x.exe"));
         assert!(parse_args(&a(&[])).is_err());
         assert!(parse_args(&a(&["play"])).is_err());
+        assert!(parse_args(&a(&["run", "--execute"])).is_err());
     }
 
     #[test]
