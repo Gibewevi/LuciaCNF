@@ -46,6 +46,14 @@ variables pour l'utilisateur Windows, puis redémarrer le launcher (`victory.exe
 Pour les remettre : la même commande avec `$null` à la place de `'0'`. Au lancement,
 `victory.exe` affiche celles qui sont définies.
 
+## Variables de mesure : `luciacnf.ini`
+
+`victory.exe` ajoute au lancement les variables `LARP_*` (et `TRACY_PORT`) listées dans
+`luciacnf.ini`, à côté d'`options.ini` dans le paquet CNF Community : une `NOM = valeur` par ligne,
+`;` commente. Par exemple `LARP_CARD_TIMES = 1` : larp écrit toutes les 5 secondes dans
+`logs\luciacnf-play.log` le temps de la carte graphique par type de travail, les attentes des
+soumissions et le temps passé dans larp à chaque image. Le runner CNF ne lit pas ce fichier.
+
 Pour comparer, garder la même sauvegarde, la même route et les mêmes réglages F10.
 
 Le correctif ne remplace pas un nombre d'images suffisant : la frame generation interpole entre

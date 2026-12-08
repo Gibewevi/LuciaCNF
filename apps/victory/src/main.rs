@@ -15,7 +15,9 @@
 //!
 //! As `launch.ps1`, it drops the `LARP_*` variables it inherits, except the FSR frame
 //! generation fixes' switches (`LARP_FG_CAR_FIX`, `LARP_FG_CAR_SHADOW`, `LARP_FG_EDGE_FIX`),
-//! kept for A/B runs. larp's output goes to `logs\luciacnf-play.log`.
+//! kept for A/B runs. Then it sets those of `luciacnf.ini` in the package's folder, if there is
+//! one: `LARP_NAME = value` lines, `;` or `#` starts a comment (for measuring runs, as
+//! `LARP_CARD_TIMES = 1`). larp's output goes to `logs\luciacnf-play.log`.
 
 use std::collections::HashMap;
 use std::fs;
@@ -98,8 +100,16 @@ fn run() -> Result<u8, String> {
         .env("LARP_FSR_PATH", bin.join("fsr"))
         .env("LARP_DS_TRIGGERS", "1")
         .env("LARP_PROMPTS", "auto")
-        .env("LARP_TRAINER", "1")
-        .current_dir(&home)
+        .env("LARP_TRAINER", "1");
+    let extra_path = home.join("luciacnf.ini");
+    let extra = match fs::read_to_string(&extra_path) {
+        Ok(text) => parse_extra(&text).map_err(|e| format!("{}: {e}", extra_path.display()))?,
+        Err(_) => Vec::new(),
+    };
+    for (k, v) in &extra {
+        cmd.env(k, v);
+    }
+    cmd.current_dir(&home)
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log_err));
 
@@ -115,6 +125,9 @@ fn run() -> Result<u8, String> {
         if let Ok(v) = std::env::var(k) {
             println!("[LuciaCNF] {k}={v}");
         }
+    }
+    for (k, v) in &extra {
+        println!("[LuciaCNF] luciacnf.ini: {k}={v}");
     }
     println!("[LuciaCNF] log: {}", log_path.display());
 
@@ -224,6 +237,25 @@ fn parse_options(text: &str, opt: &mut HashMap<&'static str, String>) -> Result<
     Ok(())
 }
 
+/// `luciacnf.ini`: `LARP_NAME = value` lines (or `TRACY_PORT`), `;` or `#` starts a comment.
+fn parse_extra(text: &str) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let t = line.split([';', '#']).next().unwrap_or("").trim();
+        if t.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = t.split_once('=') else { return Err(format!("not NAME = value: {line}")) };
+        let (k, v) = (k.trim().to_ascii_uppercase(), v.trim().to_owned());
+        let named = k.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        if !named || !(k.starts_with("LARP_") || k == "TRACY_PORT") {
+            return Err(format!("only LARP_* variables (and TRACY_PORT), not {k}"));
+        }
+        out.push((k, v));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +291,15 @@ mod tests {
         let mut o = defaults();
         parse_options("; comment\nframe_rate = 40\nstream_budget = 3000 ; mb\n", &mut o).unwrap();
         assert_eq!((o["frame_rate"].as_str(), o["stream_budget"].as_str()), ("40", "3000"));
+    }
+
+    #[test]
+    fn extra_variables() {
+        let v = parse_extra("; mesure\nLARP_CARD_TIMES = 1\nlarp_perf_overlay = medium # F9\n\n").unwrap();
+        assert_eq!(v, vec![("LARP_CARD_TIMES".into(), "1".into()), ("LARP_PERF_OVERLAY".into(), "medium".into())]);
+        assert!(parse_extra("PATH = C:\\").is_err());
+        assert!(parse_extra("LARP_X").is_err());
+        assert!(parse_extra("LARP X = 1").is_err());
     }
 
     #[test]
