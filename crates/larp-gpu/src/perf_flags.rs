@@ -13,6 +13,17 @@ pub(crate) fn env_bool(cell: &OnceLock<bool>, var: &str, label: &str) -> bool {
     })
 }
 
+/// LuciaCNF: a switch that is off unless set to `1`, `on`, `true` or `yes`
+/// (larpcity/larp#1959's, measured A/B on the fork before it is a default).
+pub(crate) fn env_opt_in(cell: &OnceLock<bool>, var: &str, label: &str) -> bool {
+    *cell.get_or_init(|| {
+        let on = std::env::var(var)
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"));
+        tracing::info!(on, "perf: {label} ({var})");
+        on
+    })
+}
+
 /// Whether a flag's value leaves its optimization on: unset, or anything but
 /// `0` / `off`. The value is trimmed first: `set LARP_OPT_COPY_BATCH=0 ` in a
 /// `.cmd` keeps the space, and the switch must still turn the path off.
@@ -64,6 +75,26 @@ pub(crate) fn opt_skip_untouched_lists() -> bool {
         &ON,
         "LARP_OPT_SKIP_UNTOUCHED_LISTS",
         "skip submitting untouched title command lists",
+    )
+}
+
+#[inline]
+pub(crate) fn opt_early_copy_flush() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_opt_in(
+        &ON,
+        "LARP_EARLY_COPY_FLUSH",
+        "early copy-queue submission & immediate copy_fence signal",
+    )
+}
+
+#[inline]
+pub(crate) fn opt_async_submit() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_opt_in(
+        &ON,
+        "LARP_ASYNC_SUBMIT",
+        "async strict-FIFO larp-queue submission worker",
     )
 }
 
