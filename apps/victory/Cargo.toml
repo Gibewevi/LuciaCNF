@@ -1,0 +1,13 @@
+[package]
+name = "victory"
+description = "LuciaCNF: starts this fork's larp.exe the way Americas Launcher starts a custom runner (victory.exe play <game exe>)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -18,16 +18,32 @@ sans FSR 4, par exemple une RTX 30). Il a besoin de la DLL livrée
 `bin\fsr\amd_fidelityfx_framegeneration_dx12.dll` **4.0.2.4555**. Sinon, larp garde les passes d'AMD.
 `play.log` dit quelles passes ont été remplacées.
 
+## Avec Americas Launcher
+
+Custom Runner : `https://github.com/Gibewevi/LuciaCNF`, puis Update Source, Build, Launch Game.
+
+Le launcher compile tout le workspace et lance `target\release\victory.exe play <exe du jeu>`.
+`victory.exe` (`apps/victory`) lance le `larp.exe` compilé à côté de lui comme le fait
+`bin\launch.ps1` du paquet (Xbox Series X), et prend le reste dans le paquet **CNF Community
+v1.2.4 FULL** installé par le launcher (`%LOCALAPPDATA%\CNF-Larp-Community`, ou `LUCIA_CNF_HOME`) :
+`bin\dlss`, `bin\fsr`, `bin\D3D12` et les DLL Visual C++ (copiés à côté de `larp.exe`),
+`options.ini`, `cache\`, `data\` (sauvegardes et réglages F10, partagés avec le runner CNF) et
+`logs\`. Le log de larp est `logs\luciacnf-play.log`.
+
 ## Comparer avec et sans le correctif
 
-Les trois corrections sont actives par défaut. Pour les couper une par une (variables
-d'environnement, avant de lancer `series-x.cmd`) :
+Les trois corrections sont actives par défaut. Pour les couper une par une, définir ces
+variables pour l'utilisateur Windows, puis redémarrer le launcher (`victory.exe` les garde ;
+`series-x.cmd` du paquet, lui, efface toutes les variables `LARP_*`) :
 
 ```powershell
-$env:LARP_FG_CAR_FIX = '0'     # traînée de la voiture
-$env:LARP_FG_CAR_SHADOW = '0'  # double bord de l'ombre
-$env:LARP_FG_EDGE_FIX = '0'    # bande sur les bords de l'écran
+[Environment]::SetEnvironmentVariable('LARP_FG_CAR_FIX', '0', 'User')     # traînée de la voiture
+[Environment]::SetEnvironmentVariable('LARP_FG_CAR_SHADOW', '0', 'User')  # double bord de l'ombre
+[Environment]::SetEnvironmentVariable('LARP_FG_EDGE_FIX', '0', 'User')    # bande sur les bords de l'écran
 ```
+
+Pour les remettre : la même commande avec `$null` à la place de `'0'`. Au lancement,
+`victory.exe` affiche celles qui sont définies.
 
 Pour comparer, garder la même sauvegarde, la même route et les mêmes réglages F10.
 
