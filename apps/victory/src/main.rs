@@ -240,6 +240,8 @@ fn parse_options(text: &str, opt: &mut HashMap<&'static str, String>) -> Result<
 /// `luciacnf.ini`: `LARP_NAME = value` lines (or `TRACY_PORT`), `;` or `#` starts a comment.
 fn parse_extra(text: &str) -> Result<Vec<(String, String)>, String> {
     let mut out = Vec::new();
+    // Notepad and PowerShell write UTF-8 with a byte order mark.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for line in text.lines() {
         let t = line.split([';', '#']).next().unwrap_or("").trim();
         if t.is_empty() {
@@ -297,6 +299,8 @@ mod tests {
     fn extra_variables() {
         let v = parse_extra("; mesure\nLARP_CARD_TIMES = 1\nlarp_perf_overlay = medium # F9\n\n").unwrap();
         assert_eq!(v, vec![("LARP_CARD_TIMES".into(), "1".into()), ("LARP_PERF_OVERLAY".into(), "medium".into())]);
+        let bom = parse_extra("\u{feff}; mesure\nLARP_DEFER_LISTS = 1\n").unwrap();
+        assert_eq!(bom, vec![("LARP_DEFER_LISTS".into(), "1".into())]);
         assert!(parse_extra("PATH = C:\\").is_err());
         assert!(parse_extra("LARP_X").is_err());
         assert!(parse_extra("LARP X = 1").is_err());
