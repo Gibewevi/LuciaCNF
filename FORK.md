@@ -74,6 +74,18 @@ Portés de l'amont sur la v1.2.4, chacun derrière une variable de `luciacnf.ini
 | `LARP_EARLY_COPY_FLUSH` | 0 | file de copie lancée et signalée dès l'envoi | #1959 |
 | `LARP_DIRTY_SPANS` | 0 | seules les parties modifiées des buffers remontent | #3900 |
 
+Phase 2 (branche `perf-phase2`) :
+
+| Variable | Défaut | Ce que ça fait | Origine |
+|---|---|---|---|
+| `LARP_HOST_FLOAT` | 0 | formes de calcul flottant plus légères pour NVIDIA | #484 |
+| `LARP_SHADER_NATIVE16` | 0 | demi-précision native au lieu d'un arrondi en ~50 opérations | #3670 |
+| `LARP_ROOT_SRVS` | 1 | vues de constantes lues à offset fixe passées en SRV racine | #3458 |
+| `LARP_THREAD_PRIORITY` | 0 | priorité haute pour les threads d'envoi (pas pour le décodage) | #2733 |
+
+Toujours actif en phase 2 : le décodage BCPack en AVX2 (#1881). Les changements du traducteur
+vident le cache des shaders traduits : le premier lancement retraduit tout (plusieurs minutes).
+
 Toujours actifs : le heap feed par shards (#3859), et les gains de v1.2.5/v1.2.6
 (#1448, #1557, #1230, #2226, #2338 ; #1230 se coupe avec `LARP_OPT_SKIP_UNTOUCHED_LISTS = 0`).
 
