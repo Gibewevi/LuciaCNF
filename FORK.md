@@ -61,6 +61,22 @@ deux images réelles, et en dessous de 30 images par seconde du jeu (60 conseill
 traînées restent visibles. Voir le panneau F9 (le premier chiffre vient du jeu, celui entre
 parenthèses inclut les images générées).
 
+## Performances
+
+Portés de l'amont sur la v1.2.4, chacun derrière une variable de `luciacnf.ini` pour les A/B :
+
+| Variable | Défaut | Ce que ça fait | Origine |
+|---|---|---|---|
+| `LARP_DEFER_LISTS` | 0 | listes de commandes traduites par des threads de larp | #3863 |
+| `LARP_DEFER_THREADS` | CPU − 2 | nombre de ces threads (1 à 32) | LuciaCNF |
+| `LARP_FEED_DIRECT` | 0 | heap feed écrit directement en VRAM (Resizable BAR, `GPU_UPLOAD`) | #1931 |
+| `LARP_ASYNC_SUBMIT` | 0 | envoi des commandes à la carte par un thread dédié | #1959 |
+| `LARP_EARLY_COPY_FLUSH` | 0 | file de copie lancée et signalée dès l'envoi | #1959 |
+| `LARP_DIRTY_SPANS` | 0 | seules les parties modifiées des buffers remontent | #3900 |
+
+Toujours actifs : le heap feed par shards (#3859), et les gains de v1.2.5/v1.2.6
+(#1448, #1557, #1230, #2226, #2338 ; #1230 se coupe avec `LARP_OPT_SKIP_UNTOUCHED_LISTS = 0`).
+
 ## Compiler
 
 Prérequis : Rust 1.98.1 (`rust-toolchain.toml`), Visual Studio 2022 Build Tools (C++),
