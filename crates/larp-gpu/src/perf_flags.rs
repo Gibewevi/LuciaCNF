@@ -98,6 +98,14 @@ pub(crate) fn opt_async_submit() -> bool {
     )
 }
 
+/// larpcity/larp#3900: a written buffer object uploads the 256-byte spans
+/// that changed since its last upload, not the whole object (opt-in).
+#[inline]
+pub(crate) fn opt_dirty_spans() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_opt_in(&ON, "LARP_DIRTY_SPANS", "upload only the changed spans of written buffer objects")
+}
+
 #[cfg(test)]
 mod tests {
     use super::flag_on;
