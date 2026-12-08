@@ -515,7 +515,11 @@ fn scheduler() -> Option<&'static Scheduler> {
             .filter(|i| {
                 std::thread::Builder::new()
                     .name(format!("dstorage {i}"))
-                    .spawn(|| work(scheduler))
+                    // LuciaCNF: left at normal priority (larpcity/larp#2733 lowers
+                    // them): on 8 cores, the textures came in late while driving.
+                    .spawn(|| {
+                        work(scheduler);
+                    })
                     .is_ok()
             })
             .count();
