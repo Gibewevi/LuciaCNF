@@ -106,6 +106,14 @@ pub(crate) fn opt_dirty_spans() -> bool {
     env_opt_in(&ON, "LARP_DIRTY_SPANS", "upload only the changed spans of written buffer objects")
 }
 
+/// Whether translation may reuse a proven-stable descriptor-table walk
+/// (`LARP_FAST_BIND=1`).
+#[inline]
+pub(crate) fn opt_fast_bind() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    env_opt_in(&ON, "LARP_FAST_BIND", "reuse stable descriptor-table bind work")
+}
+
 /// LuciaCNF: whether a submission of written-down lists returns to the title
 /// before their translation ends (`LARP_ASYNC_TRANSLATE=1`, with
 /// `LARP_ASYNC_SUBMIT=1` and `LARP_DEFER_LISTS=1`): the submissions' thread

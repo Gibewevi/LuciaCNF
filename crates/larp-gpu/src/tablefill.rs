@@ -372,9 +372,12 @@ pub(crate) enum N {
     Dropped,
     /// Fills whose layout has +10 or +12 set.
     OddLayouts,
+    /// Opt-in fast-bind cache hits and table entries not walked again.
+    FastBindSkips,
+    FastBindEntriesSkipped,
 }
 
-const COUNTS: usize = N::OddLayouts as usize + 1;
+const COUNTS: usize = N::FastBindEntriesSkipped as usize + 1;
 
 static TOTAL: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 
@@ -448,7 +451,8 @@ fn text(v: &[f64; COUNTS]) -> String {
          chunk; {:.1} draws or dispatches dropped for a table nothing described; {:.1} fills whose layout has +10 or +12 \
          set; {:.0} transient lists built from the list of the fill before at their root slot, {:.0} entries carried \
          from it, {:.0} of those lists in its place (no word changed); root arguments at a bind, sent and not sent as \
-         the host list had them: tables {:.0} and {:.0}, views {:.0} and {:.0}, blocks of constants {:.0} and {:.0}{}",
+         the host list had them: tables {:.0} and {:.0}, views {:.0} and {:.0}, blocks of constants {:.0} and {:.0}; fast-bind \
+         stable table walks skipped {:.0} times ({:.0} entries not walked){}",
         at(N::Fills),
         at(N::BuiltTransient),
         at(N::BuiltPersistent),
@@ -475,6 +479,8 @@ fn text(v: &[f64; COUNTS]) -> String {
         at(N::RootViewsSame),
         at(N::RootConstants),
         at(N::RootConstantsSame),
+        at(N::FastBindSkips),
+        at(N::FastBindEntriesSkipped),
         carry_check_text(v),
     )
 }

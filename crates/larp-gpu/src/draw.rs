@@ -987,17 +987,94 @@ struct Built {
     /// entries the build found anew, a bit by the entry's slot of the table
     /// (their work was done by the build; the carried ones' is owed work).
     found: Vec<u64>,
+    /// The opt-in cache for stable table scans and their selected view lists.
+    fast_bind: FastBindCache,
 }
 
 /// The counts a list's entries were walked under ([`Built`]):
 /// `stage::moved`, and [`Seen`]'s of the bits of buffer views, of texture
 /// views and of buffer objects' views emptied.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Counts {
     moved: u64,
     buffers: u64,
     textures: u64,
     objects: u64,
+}
+
+/// Inputs that must remain stable before a built table's read walk can be
+/// skipped. Keeping this key separate makes each invalidation explicit and
+/// unit-testable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FastBindKey {
+    pipeline: usize,
+    root: usize,
+    translated: usize,
+    plan: usize,
+    compute: bool,
+    pass_state_left: bool,
+    heap: usize,
+    table_revision: u64,
+    list: u64,
+    refresh: (u64, u64),
+    uses: (u64, u64),
+    table: u64,
+    described: Described,
+    writes: u64,
+    part: u64,
+    live: u64,
+    frame: u64,
+    descriptor_seq: u64,
+    moved: u64,
+    counts: Counts,
+}
+
+impl FastBindKey {
+    fn still_current(self, list: &HostList) -> bool {
+        self.list == list.id()
+            && self.refresh == list.refresh_key()
+            && self.uses == list.uses_key()
+            && self.frame == crate::frame::current()
+            && self.descriptor_seq == crate::descriptor::stage::seq()
+            && self.moved == crate::descriptor::stage::moved()
+            && self.writes
+                == match self.described {
+                    Described::Persistent(i) => crate::tablefill::writes(i),
+                    _ => 0,
+                }
+    }
+}
+
+/// Derived table data reused only while [`FastBindKey`] and the root-constant
+/// selection are unchanged. Selected descriptors are still made readable on
+/// each bind; the cache avoids rediscovering which entries need that work.
+#[derive(Default)]
+struct FastBindCache {
+    key: Option<FastBindKey>,
+    picks: Vec<u32>,
+    twins: Vec<(u32, View, View)>,
+    twin_kinds: Vec<Option<ResourceType>>,
+    viewed: Vec<(u32, ResourceType)>,
+}
+
+impl FastBindCache {
+    fn hits(&self, key: FastBindKey, picks: &[u32]) -> bool {
+        self.key == Some(key) && self.picks == picks
+    }
+
+    fn remember(&mut self, key: FastBindKey, picks: &[u32]) {
+        self.key = Some(key);
+        self.picks.clear();
+        self.picks.extend_from_slice(picks);
+    }
+
+    fn clear(&mut self) {
+        self.key = None;
+        reuse_built_vec(&mut self.picks);
+        reuse_built_vec(&mut self.twins);
+        reuse_built_vec(&mut self.twin_kinds);
+        reuse_built_vec(&mut self.viewed);
+    }
 }
 
 /// The entries of a table a stage reads: those it names (`TablePlan::named`,
@@ -1027,6 +1104,7 @@ impl Reads<'_> {
 struct SlotTable {
     table: u64,
     described: Described,
+    revision: u64,
     built: Box<Built>,
 }
 
@@ -1059,6 +1137,7 @@ impl Built {
         reuse_built_vec(&mut self.before);
         reuse_built_vec(&mut self.before_bytes);
         reuse_built_vec(&mut self.found);
+        self.fast_bind.clear();
     }
 }
 
@@ -1066,6 +1145,7 @@ impl SlotTable {
     fn forget(&mut self) {
         self.table = 0;
         self.described = Described::None;
+        self.revision = self.revision.wrapping_add(1);
         self.built.reuse();
     }
 }
@@ -2731,8 +2811,10 @@ impl State {
         if let Some(layout) = noted {
             // (Whether the list of the fill before stands: a build from it.)
             at.built.prior = at.built.made;
+            at.revision = at.revision.wrapping_add(1);
             (at.table, at.described, at.built.made) = (handle, Described::Transient(layout), false);
         } else if at.table != handle || at.described == Described::None {
+            at.revision = at.revision.wrapping_add(1);
             (at.table, at.described, at.built.made) = (handle, crate::tablefill::unfilled(handle), false);
         }
         set(self.roots(compute), slot, Root::Table(handle));
@@ -3366,7 +3448,8 @@ impl State {
             .then(|| crate::descriptor::host::memo_scope(std::ptr::from_ref(list) as usize));
         // The pass that gave a depth plane what shaders wrote to its twin
         // (`HostList::twin_out`) left the list with state of its own.
-        if list.pass_state_left() {
+        let pass_state_left = list.pass_state_left();
+        if pass_state_left {
             self.set_again(list);
         }
         if compute || crate::cardzones::draws_by_pipeline() {
@@ -3453,7 +3536,16 @@ impl State {
             let mut made = std::mem::take(&mut self.scratch.made);
             made.clear();
             let list_view = if plan.lists {
-                match self.table_lists(list, t, plan, compute, &mut made) {
+                match self.table_lists(
+                    list,
+                    t,
+                    plan,
+                    compute,
+                    p.pso.as_raw() as usize,
+                    p.root.as_raw() as usize,
+                    pass_state_left,
+                    &mut made,
+                ) {
                     Some(view) => Some(view),
                     None => {
                         made.clear();
@@ -5414,6 +5506,9 @@ impl State {
         t: &crate::pipeline::Translated,
         plan: &crate::pipeline::host::Plan,
         compute: bool,
+        pipeline: usize,
+        root: usize,
+        pass_state_left: bool,
         made: &mut Vec<(u8, u32)>,
     ) -> Option<D3D12_GPU_DESCRIPTOR_HANDLE> {
         #[cfg(feature = "diagnostics")]
@@ -5426,7 +5521,7 @@ impl State {
         words.clear();
         starts.clear();
         let lists = (&mut words, &mut starts, &mut selected);
-        let handle = self.stage_lists(list, t, plan, compute, made, lists);
+        let handle = self.stage_lists(list, t, plan, compute, pipeline, root, pass_state_left, made, lists);
         self.scratch.words = words;
         self.scratch.starts = starts;
         self.scratch.selected = selected;
@@ -5459,6 +5554,9 @@ impl State {
         t: &crate::pipeline::Translated,
         plan: &crate::pipeline::host::Plan,
         compute: bool,
+        pipeline: usize,
+        root: usize,
+        pass_state_left: bool,
         made: &mut Vec<(u8, u32)>,
         (words, starts, selected): (&mut Vec<u32>, &mut Vec<Placed>, &mut Vec<u32>),
     ) -> Option<D3D12_GPU_DESCRIPTOR_HANDLE> {
@@ -5497,6 +5595,7 @@ impl State {
         if !t.host.half_views.is_empty() {
             crate::halves::add(crate::halves::N::Binds, 1);
         }
+        let fast_bind = crate::perf_flags::opt_fast_bind();
         for table_plan in &plan.tables {
             let slot = table_plan.slot;
             let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot)) else {
@@ -5562,33 +5661,85 @@ impl State {
                 &selected[..]
             };
             let reads = Reads { named: &table_plan.named, bits: &table_plan.named_bits, picks };
+            let fast_key = fast_bind.then(|| FastBindKey {
+                pipeline,
+                root,
+                translated: std::ptr::from_ref(t) as usize,
+                plan: std::ptr::from_ref(table_plan) as usize,
+                compute,
+                pass_state_left,
+                heap: heap_key,
+                table_revision: self.table_slots[usize::from(compute)].get(usize::from(slot)).map_or(0, |s| s.revision),
+                list: list.id(),
+                refresh: list.refresh_key(),
+                uses: list.uses_key(),
+                table,
+                described,
+                writes: match described {
+                    Described::Persistent(i) => crate::tablefill::writes(i),
+                    _ => 0,
+                },
+                part: self.part,
+                live: self.live.serial(),
+                frame: crate::frame::current(),
+                descriptor_seq: crate::descriptor::stage::seq(),
+                moved: now.moved,
+                counts: now,
+            });
             let lent = self.lent.take().unwrap_or_default();
             let mut built = std::mem::replace(self.built_mut(compute, at), lent);
-            let stood = self.stand(list, host, heap, heap_key, staged_here, (table, first, described), now, reads, &mut built);
+            let mut fast_cache = if fast_bind { std::mem::take(&mut built.fast_bind) } else { FastBindCache::default() };
+            let fast_hit = fast_bind
+                && !pass_state_left
+                && built.made
+                && built.owed == 0
+                && fast_key.is_some_and(|key| fast_cache.hits(key, reads.picks) && key.still_current(list));
+            let stood = if fast_hit {
+                // Match `stand`'s no-work path, including its per-walk scratch.
+                built.found.clear();
+                crate::tablefill::add(crate::tablefill::N::Found, 1);
+                crate::tablefill::add(crate::tablefill::N::Skipped, 1);
+                crate::tablefill::add(crate::tablefill::N::FastBindSkips, 1);
+                crate::tablefill::add(crate::tablefill::N::FastBindEntriesSkipped, built.entries.len() as u64);
+                Some(())
+            } else {
+                self.stand(list, host, heap, heap_key, staged_here, (table, first, described), now, reads, &mut built)
+            };
             self.lent = Some(std::mem::replace(self.built_mut(compute, at), built));
             stood?;
             let reach = (table_plan.named.len() as u32).max(picks.last().map_or(0, |&k| k + 1));
-            // The entries at which the shader is shown the unsigned twin of
-            // a 16-bit float or signed view (`crate::halves`).
-            let twins = if table_plan.half_dwords.is_empty() {
-                Vec::new()
-            } else {
-                half_twins(heap, &self.live, table, &table_plan.half_dwords)
-            };
             let built = self.built_ref(compute, at);
             let len = built.words.len();
-            // The entries named by their bytes' place that the stage reads
-            // and whose word its program takes as a slot alone
-            // (`slot_views`): each with the class the layout names it as.
-            let viewed: Vec<(u32, ResourceType)> = built
-                .bytes
-                .iter()
-                .filter(|&&k| {
+            if !fast_hit {
+                fast_cache.twins.clear();
+                if !table_plan.half_dwords.is_empty() {
+                    if fast_bind {
+                        half_twins_into(heap, &self.live, table, &table_plan.half_dwords, &mut fast_cache.twins);
+                    } else {
+                        fast_cache.twins = half_twins(heap, &self.live, table, &table_plan.half_dwords);
+                    }
+                }
+                fast_cache.viewed.clear();
+                fast_cache.viewed.extend(built.bytes.iter().filter_map(|&k| {
                     let slot = table_plan.slot_bits.get(k as usize / 64).is_some_and(|w| w & 1 << (k % 64) != 0);
-                    (table_plan.every_slot || slot) && reads.has(u32::from(k))
-                })
-                .filter_map(|&k| Some((u32::from(k), entry_kind(*built.entries.get(usize::from(*built.at.get(k as usize)?).checked_sub(1)?)?))))
-                .collect();
+                    if !(table_plan.every_slot || slot) || !reads.has(u32::from(k)) {
+                        return None;
+                    }
+                    let entry = *built.entries.get(usize::from(*built.at.get(k as usize)?).checked_sub(1)?)?;
+                    Some((u32::from(k), entry_kind(entry)))
+                }));
+                fast_cache.twin_kinds.clear();
+                fast_cache.twin_kinds.extend(fast_cache.twins.iter().map(|(k, ..)| {
+                    built.entries.iter().find(|&&e| e & crate::tablefill::INDEX == *k).map(|&e| entry_kind(e))
+                }));
+                if pass_state_left || fast_key.is_none() {
+                    fast_cache.key = None;
+                } else {
+                    fast_cache.remember(fast_key.unwrap(), reads.picks);
+                }
+            }
+            let twins = &fast_cache.twins;
+            let viewed = &fast_cache.viewed;
             if twins.is_empty() && viewed.is_empty() && reach as usize <= len {
                 starts.push(Placed { slot, source: Source::Table(at), len, chunk: built.chunk, offset: built.offset });
             } else {
@@ -5608,15 +5759,11 @@ impl State {
                 // entry as. A place the layout does not name has no twin:
                 // the title wrote no record there, and it reads the null
                 // slot as in the table's list.
-                let kinds: Vec<Option<ResourceType>> = twins
-                    .iter()
-                    .map(|(k, ..)| built.entries.iter().find(|&&e| e & crate::tablefill::INDEX == *k).map(|&e| entry_kind(e)))
-                    .collect();
                 if !twins.is_empty() {
                     crate::halves::add(crate::halves::N::Fresh, 1);
                 }
-                for ((k, view, twin), kind) in twins.iter().zip(kinds) {
-                    let Some(kind) = kind else {
+                for (index, (k, view, twin)) in twins.iter().enumerate() {
+                    let Some(kind) = fast_cache.twin_kinds[index] else {
                         continue;
                     };
                     let word = self.twin_entry(list, host, heap_key, view, twin, kind)?;
@@ -5627,7 +5774,7 @@ impl State {
                 if table_plan.every_slot {
                     crate::tablefill::add(crate::tablefill::N::ByteViewsEvery, viewed.len() as u64);
                 }
-                for (k, kind) in viewed {
+                for &(k, kind) in viewed {
                     let word = self.view_entry(list, host, heap_key, table + u64::from(k) * 32, kind)?;
                     if let Some(w) = words.get_mut(start + k as usize) {
                         *w = word;
@@ -5652,6 +5799,9 @@ impl State {
                         crate::constcheck::read_past(place, address, size, end, computed, || program_of(self.pipeline, t));
                     }
                 }
+            }
+            if fast_bind {
+                self.built_mut(compute, at).fast_bind = fast_cache;
             }
         }
         // A stage that reads no view table here still reads its view.
@@ -7376,6 +7526,18 @@ fn half_twins(
     halves: &[u32],
 ) -> Vec<(u32, View, View)> {
     let mut twins = Vec::new();
+    half_twins_into(heap, live, table, halves, &mut twins);
+    twins
+}
+
+fn half_twins_into(
+    heap: &crate::descriptor::Heap,
+    live: &crate::descriptor::stage::Live,
+    table: u64,
+    halves: &[u32],
+    twins: &mut Vec<(u32, View, View)>,
+) {
+    twins.clear();
     for &dword in halves {
         let k = dword / 8;
         let handle = table + u64::from(k) * 32;
@@ -7391,12 +7553,11 @@ fn half_twins(
         };
         if let Some(twin) = crate::halves::looked(view.as_ref())
             && let Some(view) = view
-            && !twins.iter().any(|w: &(u32, View, View)| w.0 == k)
+            && !twins.iter().any(|w| w.0 == k)
         {
             twins.push((k, view, twin));
         }
     }
-    twins
 }
 
 /// The kind a list's entry is made readable as: its class in the table's
@@ -7925,6 +8086,74 @@ fn rects_eq(a: &[RECT], b: &[RECT]) -> bool {
 #[cfg(test)]
 mod fixed_state_tests {
     use super::*;
+
+    fn fast_bind_key() -> FastBindKey {
+        FastBindKey {
+            pipeline: 1,
+            root: 2,
+            translated: 3,
+            plan: 4,
+            compute: false,
+            pass_state_left: false,
+            heap: 5,
+            table_revision: 6,
+            list: 7,
+            refresh: (7, 8),
+            uses: (7, 9),
+            table: 9,
+            described: Described::Persistent(10),
+            writes: 11,
+            part: 13,
+            live: 14,
+            frame: 15,
+            descriptor_seq: 16,
+            moved: 17,
+            counts: Counts { moved: 17, buffers: 18, textures: 19, objects: 20 },
+        }
+    }
+
+    #[test]
+    fn fast_bind_cache_invalidates_after_heap_change() {
+        let key = fast_bind_key();
+        assert_ne!(key, FastBindKey { heap: key.heap + 1, ..key });
+    }
+
+    #[test]
+    fn fast_bind_cache_invalidates_after_table_rewrite() {
+        let key = fast_bind_key();
+        assert_ne!(key, FastBindKey { table_revision: key.table_revision + 1, ..key });
+        assert_ne!(key, FastBindKey { writes: key.writes + 1, ..key });
+        assert_ne!(key, FastBindKey { descriptor_seq: key.descriptor_seq + 1, ..key });
+    }
+
+    #[test]
+    fn fast_bind_cache_invalidates_after_pipeline_or_root_change() {
+        let key = fast_bind_key();
+        assert_ne!(key, FastBindKey { pipeline: key.pipeline + 1, ..key });
+        assert_ne!(key, FastBindKey { root: key.root + 1, ..key });
+    }
+
+    #[test]
+    fn fast_bind_cache_invalidates_after_list_reset() {
+        let key = fast_bind_key();
+        let reset = FastBindKey { list: key.list + 1, refresh: (key.list + 1, 0), uses: (key.list + 1, 0), ..key };
+        assert_ne!(key, reset);
+    }
+
+    #[test]
+    fn fast_bind_cache_invalidates_at_a_new_frame() {
+        let key = fast_bind_key();
+        assert_ne!(key, FastBindKey { frame: key.frame + 1, ..key });
+    }
+
+    #[test]
+    fn fast_bind_cache_requires_identical_root_constant_selections() {
+        let key = fast_bind_key();
+        let mut cache = FastBindCache::default();
+        cache.remember(key, &[1, 3, 9]);
+        assert!(cache.hits(key, &[1, 3, 9]));
+        assert!(!cache.hits(key, &[1, 4, 9]));
+    }
 
     #[test]
     fn f32_array_eq_is_bitwise_exact() {
